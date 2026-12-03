@@ -126,3 +126,38 @@ If you are planning to contribute code to MicroHH, first of all: thanks! But ple
 - Be careful with what you add and commit to Git. Accidentally adding/committing some large binaries or MicroHH executables is an easy mistake, but even if you later remove the files in a new commit, the files will stay in the history of the repository, making the repository unnecessary bloaty.
  
 Current and previous contributors to MicroHH can be found [here](CONTRIBUTORS.md)
+
+
+The `surface_solar` boundary condition
+--------------------------------------
+In addition to the standard `surface` boundary, this version provides the boundary condition `swboundary=surface_solar`. It is based on `surface` where a selection of grid cells is treated as an interactive "solar evaporator" surface. Instead of using prescribed surface values, the temperature and humidity of the evaporator are solved each time step from a surface energy balance, so that the evaporation of water and the associated cooling respond interactively to the state of the atmosphere.
+
+### Placement of the evaporator
+
+The horizontal extent of the evaporator is read from a 2D input field `solar_evaporator_placement.0000000` that must be present in the case directory. Cells with a value of 1 are treated as evaporator surface, cells with a value of 0 use the regular prescribed boundary conditions.
+
+### Settings
+
+All regular `surface` settings are available, plus the following entries under `[boundary]`:
+
+- `rnetin`: net (radiative) energy input available to the evaporator, in W m-2 (default 1000.). It is prescribed and uniform, i.e. the model does not yet call an online radiation scheme for the surface energy balance.
+- `rs`: constant bulk surface resistance of the evaporator, in s m-1 (default 0.).
+
+### The surface energy balance solver
+
+Each time step, for every cell flagged as evaporator, the surface temperature `T_s` is solved from a linearized energy balance around the temperature `T_0` of the previous time step:
+
+    rnet = H + LE + LWout
+
+with
+
+- sensible heat flux `H = rho * cp / ra * (T_s - T_atm)`,
+- latent heat flux `LE = rho * Lv / (ra + rs) * (q_sat(T_s) - q_atm)`,
+- emitted longwave radiation `LWout = 4 * eps * sigma * T_0^3 * (T_s - T_0) + 3 * eps * sigma * T_0^4` (Stefan-Boltzmann, with surface emissivity `eps = 1`),
+- `rnet = rnetin`, and the saturated specific humidity `q_sat` linearized with the Magnus/Bolton formula, evaluated at `T_0`.
+
+Because all terms are linearized in `T_s`, the balance can be solved directly (no iteration), yielding `T_s` and hence the surface values `thl_bot = T_s / exner_bot` and `qt_bot = q_atm + ra / (ra + rs) * (q_sat(T_s) - q_atm)` which reduces to `qt_bot = q_sat(T_s)` for the default `rs=0.`. These act as Dirichlet boundary conditions for the scalars; the corresponding fluxes and gradients are subsequently computed with the same Monin-Obukhov relations as in the `surface` scheme.
+
+### Changes to the saturation vapour pressure
+
+To support the high surface temperatures that an evaporator can reach, `esat` in `include/thermo_moist_functions.h` has been switched back to the Magnus/Bolton expression `611.21 * exp(17.502 * (T-T0) / (240.97 + (T-T0)))` (instead of the degree-10 polynomial fit), and the allowed temperature range has been widened from `T0 + 50` K to `T0 + 100` K.
